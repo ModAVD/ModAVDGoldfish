@@ -52,20 +52,9 @@
 #include "google_breakpad/processor/minidump.h"
 #include "tools/tool_support.h"
 
-#ifdef NDEBUG
-#define CRASHURL_STR "https://clients2.google.com/cr/report"
-#else
-#define CRASHURL_STR "https://clients2.google.com/cr/staging_report"
-#endif
-
 ABSL_FLAG(bool, list, false, "List local crash reports");
 ABSL_FLAG(bool, l, false, "Alias for --list");
-ABSL_FLAG(bool, upload, false,
-          "Upload local crash report(s) to " CRASHURL_STR
-          ". This attempts to upload "
-          "all pending reports immediately. If the upload fails, it will be retried "
-          "next time the emulator starts (only if metrics sharing is enabled). Once "
-          "uploaded, the remote ID will be stored in the database, visible via --list.");
+ABSL_FLAG(bool, upload, false, "Crash uploads are disabled in ModAVD.");
 ABSL_FLAG(bool, u, false, "Alias for --upload");
 ABSL_FLAG(bool, erase, false, "Erase local crash report(s)");
 ABSL_FLAG(bool, e, false, "Alias for --erase");
@@ -82,7 +71,7 @@ ABSL_FLAG(std::string, content, "all",
           "breadcrumbs), or 'all' (both).");
 ABSL_FLAG(bool, standalone, false,
           "Process a minidump file directly without initializing or modifying the local crash "
-          "database. Requires --minidump <file> and cannot be used with --list, --upload, --erase, "
+          "database. Requires --minidump <file> and cannot be used with --list, --erase, "
           "or --minidump latest.");
 ABSL_FLAG(std::string, breadcrumb_format, "text", "Breadcrumb output format: 'text' or 'mermaid'");
 ABSL_FLAG(std::string, color, "auto", "Enable color output: 'always', 'never', or 'auto'");
@@ -262,7 +251,7 @@ int main(int argc, char* argv[]) {
     absl::SetProgramUsageMessage(absl::StrFormat(
             "A tool to manage and analyze Android Emulator crash reports.\n\n"
             "This tool interacts with the local crash database (which stores minidumps generated\n"
-            "by the emulator) and allows you to list, upload, or analyze these reports. It can\n"
+            "by the emulator) and allows you to list or analyze these reports. It can\n"
             "also process minidump files directly in standalone mode.\n\n"
             "Common Workflows:\n"
             "  1. List local crash reports:\n"
@@ -272,14 +261,6 @@ int main(int argc, char* argv[]) {
             "  3. Analyze a specific minidump file directly (standalone):\n"
             "     $ crashreport --minidump /path/to/minidump.dmp --standalone --symbol_paths "
             "/path/to/symbols\n\n"
-            "  4. Upload all pending crash reports to the crash server:\n"
-            "     $ crashreport --upload\n"
-            "     Note: This attempts to upload all pending reports immediately. If the\n"
-            "           upload fails, it will be retried next time the emulator is started\n"
-            "           (only if the user has opted in to metrics sharing). Once uploaded,\n"
-            "           the remote report ID will be stored in the database and shown in the\n"
-            "           '--list' output. This remote ID can be shared with Google in bug "
-            "reports.\n\n"
             "The local crash database is located at:\n"
             "%v",
             android::crashreport::CrashSystem::ResolveDatabaseDirectory(
@@ -298,13 +279,16 @@ int main(int argc, char* argv[]) {
     }
     bool standalone = absl::GetFlag(FLAGS_standalone);
     bool do_list = absl::GetFlag(FLAGS_list) || absl::GetFlag(FLAGS_l);
-    bool do_upload = absl::GetFlag(FLAGS_upload) || absl::GetFlag(FLAGS_u);
+    if (absl::GetFlag(FLAGS_upload) || absl::GetFlag(FLAGS_u)) {
+        LOG(ERROR) << "Crash uploads are disabled in ModAVD.";
+        return 1;
+    }
     bool do_erase = absl::GetFlag(FLAGS_erase) || absl::GetFlag(FLAGS_e);
 
-    bool need_db = do_list || do_upload || do_erase || absl::GetFlag(FLAGS_minidump) == "latest";
+    bool need_db = do_list || do_erase || absl::GetFlag(FLAGS_minidump) == "latest";
 
     if (standalone && need_db) {
-        LOG(ERROR) << "--standalone cannot be used with --list, --upload, --erase, or --minidump "
+        LOG(ERROR) << "--standalone cannot be used with --list, --erase, or --minidump "
                       "latest";
         return 1;
     }
@@ -334,10 +318,6 @@ int main(int argc, char* argv[]) {
         } else {
             LOG(INFO) << "Listing " << reports.size() << " reports...";
             formatter.PrintReportList(reports);
-        }
-    } else if (do_upload) {
-        if (!db_manager.UploadCrashReports()) {
-            success = false;
         }
     } else if (do_erase) {
         auto reports = db_manager.GetAllReports();

@@ -52,7 +52,6 @@ using crashpad::FileOffset;
 using crashpad::FileReader;
 using crashpad::HTTPHeaders;
 using crashpad::HTTPMultipartBuilder;
-using crashpad::HTTPTransport;
 using crashpad::ProcessSnapshotMinidump;
 
 #ifndef CRASHURL
@@ -164,26 +163,9 @@ UploadResult UploadReport(const CrashReportDatabase::UploadReport* report,
                        : UploadResult::kRetry;
     }
 
-    std::unique_ptr<HTTPTransport> http_transport(HTTPTransport::Create());
-    if (!http_transport) {
-        return UploadResult::kPermanentFailure;
-    }
-    for (const auto& content_header : content_headers) {
-        http_transport->SetHeader(content_header.first, content_header.second);
-    }
-    http_transport->SetBodyStream(std::move(body_stream));
-    // TODO(mark): The timeout should be configurable by the client.
-    const double timeout_seconds = 60;
-    http_transport->SetTimeout(timeout_seconds);
-    http_transport->SetURL(url);
-
-    if (!http_transport->ExecuteSynchronously(response_body)) {
-        return UploadResult::kRetry;
-    }
-
-    // printf("Transported %s to %s\n", report->uuid.ToString().c_str(),
-    //        url.c_str());
-    return UploadResult::kSuccess;
+    // The injected sender above is used by the unit tests only.
+    // No HTTP transport is provided in ModAVD.
+    return UploadResult::kSkippedOptOut;
 }
 
 }  // namespace

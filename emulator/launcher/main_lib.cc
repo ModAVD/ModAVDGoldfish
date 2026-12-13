@@ -370,9 +370,7 @@ MainResult RunMain(int argc, char** argv) {
 
     const auto session_id = ::goldfish::metrics::Uuid::Generate();
     auto metrics_writer_config = GetMetricsWriterConfig(opts);
-    const auto crash_consent = metrics_writer_config.user_upload_consent
-                                       ? android::crashreport::Consent::ALWAYS
-                                       : android::crashreport::Consent::NEVER;
+    constexpr auto crash_consent = android::crashreport::Consent::NEVER;
     const fs::path crash_db_dir =
             android::crashreport::CrashSystem::ResolveDatabaseDirectory(user_paths->tmp_directory);
     bool crash_db_ready = true;
@@ -426,6 +424,7 @@ MainResult RunMain(int argc, char** argv) {
     auto reporter = std::make_unique<::goldfish::metrics::MetricsReporter>(session_id);
 
     ::goldfish::metrics::ConfigureMetricsWriter(*reporter, metrics_writer_config, *event_loop);
+    // Keep local crash database maintenance with upload consent disabled.
     android::crashreport::CrashSystem::Get().UploadEntries(crash_consent, {});
 
     // This is needed for gfxstream to be able to load GL libs.
