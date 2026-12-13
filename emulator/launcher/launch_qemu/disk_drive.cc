@@ -101,13 +101,18 @@ std::vector<std::string> RoDrive::getQemuParameters(const EmulatorConfig& emulat
 }
 
 std::vector<std::string> Qcow2Drive::getQemuParameters(const EmulatorConfig& emulator) const {
+    // Launcher device options take precedence over -global. Keep the userdata
+    // device and its qcow2 backend consistent, including guest flush requests.
+    const bool write_through = id() == "userdata" && cpu_device_.accelerator() == "whpx";
     return {"-device",
-            absl::StrCat(getDeviceParam(emulator.avd(), id(), addr()), ",write-cache=on",
+            absl::StrCat(getDeviceParam(emulator.avd(), id(), addr()),
+                         write_through ? ",write-cache=off,config-wce=off" : ",write-cache=on",
                          GetIothreadDeviceSuffix(cpu_device_)),
             "-blockdev",
             absl::StrCat("driver=qcow2,node-name=", id(), ",file.driver=file,file.filename=",
                          EscapeQemuOptionValue(qcow2_image_.string()),
-                         ",overlap-check=none,cache.direct=off,cache.no-flush=on")};
+                         ",overlap-check=none,cache.direct=off,cache.no-flush=",
+                         write_through ? "off" : "on")};
 }
 
 absl::Status Qcow2Drive::MakeQcow2(const bool wipe) const {

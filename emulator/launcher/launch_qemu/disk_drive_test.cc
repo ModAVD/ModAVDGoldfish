@@ -605,9 +605,16 @@ TEST(DiskDriveIothreadTest, AttachesDiskIothreadOnlyWhenAcceleratorIsKvm) {
     WritableImgDrive rw_whpx("userdata", "05.0", user_data, qcow2_image, whpx_cpu);
     ASSERT_OK(rw_whpx.initialize(emu.config()));
     EXPECT_THAT(rw_whpx.getQemuParameters(emu.config()),
+                testing::ElementsAre(
+                        "-device",
+                        "virtio-blk-pci,addr=05.0,drive=userdata,write-cache=off,config-wce=off",
+                        "-blockdev", testing::EndsWith(",cache.no-flush=off")));
+
+    WritableImgDrive other_whpx("cache", "06.0", user_data, qcow2_image, whpx_cpu);
+    EXPECT_THAT(other_whpx.getQemuParameters(emu.config()),
                 testing::ElementsAre("-device",
-                                     "virtio-blk-pci,addr=05.0,drive=userdata,write-cache=on",
-                                     "-blockdev", testing::_));
+                                     "virtio-blk-pci,addr=06.0,drive=cache,write-cache=on",
+                                     "-blockdev", testing::EndsWith(",cache.no-flush=on")));
 
     // ARM64 virtio-blk-device (virtio-mmio): attaches disk-iothread on KVM, omits on HVF.
     EXPECT_CALL(emu.mock_avd(), Arch()).WillRepeatedly(testing::Return(Avd::CpuArchitecture::kArm));
