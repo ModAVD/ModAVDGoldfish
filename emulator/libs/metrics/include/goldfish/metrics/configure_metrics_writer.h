@@ -41,7 +41,7 @@ struct MetricsWriterConfig {
 };
 
 inline void ConfigureMetricsWriter(MetricsReporter& reporter, MetricsWriterConfig config,
-                                   goldfish::async::EventLoop& event_loop) {
+                                   goldfish::async::EventLoop& /*event_loop*/) {
     switch (config.type) {
         using enum MetricsWriterType;
     case kConsole:
@@ -51,15 +51,9 @@ inline void ConfigureMetricsWriter(MetricsReporter& reporter, MetricsWriterConfi
         reporter.SetWriter(std::make_unique<::goldfish::metrics::StreamOwnerTextMetricsWriter>(
                 std::make_unique<std::ofstream>(config.file_path, std::ios::app)));
         break;
+    // A restored or forwarded configuration must not start a remote writer.
     case kStudio:
-        reporter.SetWriter(std::make_unique<::goldfish::metrics::StudioFileMetricsWriter>(
-                config.studio_spool_dir, reporter.session_id(), event_loop));
-        break;
     case kPlaystore:
-        // Uploads on the reporter's worker thread, not on `event_loop`.
-        reporter.SetWriter(std::make_unique<::goldfish::metrics::PlaystoreMetricsWriter>(
-                config.playstore_url, config.user_id));
-        break;
     case kNone:
     default:
         break;

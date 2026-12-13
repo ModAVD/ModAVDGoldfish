@@ -1319,10 +1319,7 @@ static void help_debug_metrics(stralloc_t* out) {
 }
 
 static void help_metrics_collection(stralloc_t* out) {
-    PRINTF("  Help make the emulator better by sending usage statistics\n"
-           "  and crash reports to Google upon (graceful) emulator exit.\n"
-           "  Mutually exclusive with \"-metrics-to-file <file>\" and "
-           "\"-metrics-to-console\".\n\n");
+    PRINTF("  ModAVD ignores this flag. Usage and crash uploads are disabled.\n\n");
 }
 
 static void help_metrics_to_file(stralloc_t* out) {
@@ -1332,11 +1329,7 @@ static void help_metrics_to_file(stralloc_t* out) {
 }
 
 static void help_no_metrics(stralloc_t* out) {
-    PRINTF("  Disable metrics reporting in the emulator. Use this flag to bypass any\n"
-           "  blocking metrics related prompt during the emulator launch.\n\n"
-
-           "  Will be ignored if used alongside \"-metrics-collection\", \"-metrics-to-console\"\n"
-           "  or \"-metrics-to-file\".\n\n");
+    PRINTF("  Disable the local file and console metrics writers.\n\n");
 }
 
 static void help_feature(stralloc_t* out) {
