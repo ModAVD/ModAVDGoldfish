@@ -66,7 +66,6 @@
 #include "goldfish/metrics/studio_config.h"
 #include "goldfish/storage/storage_capacity.h"
 #include "goldfish/tools/aemu_version.h"
-#include "goldfish/update_check/update_checker.h"
 #include "gpu_info.h"
 #include "gpu_selection.h"
 #include "host_info.h"
@@ -74,36 +73,11 @@
 #include "launcher_crash_annotations.h"
 #include "logging.h"
 #include "prelaunch.h"
-#include "qemu-version.h"
 #include "trampoline.h"
 #include "uv.h"
 
 namespace {
 namespace fs = std::filesystem;
-
-constexpr std::string_view kUpdateRepositoryUrl =
-        "https://dl.google.com/android/repository/repository2-3.xml";
-constexpr std::string_view kEmulatorPreviewPackagePrefix = "emulators;";
-constexpr std::string_view kEmulatorPreviewDisplayName = "Android Emulator (Preview)";
-constexpr absl::Duration kUpdateCheckInterval = absl::Hours(4);
-constexpr absl::Duration kUpdateCheckHttpTimeout = absl::Seconds(20);
-
-goldfish::update_check::UpdateChannel ResolveUpdateCheckChannel(
-        goldfish::metrics::studio::UpdateChannel studio_channel) {
-    using goldfish::metrics::studio::UpdateChannel;
-    switch (studio_channel) {
-    case UpdateChannel::kBeta:
-        return goldfish::update_check::UpdateChannel::kBeta;
-    case UpdateChannel::kDev:
-        return goldfish::update_check::UpdateChannel::kDev;
-    case UpdateChannel::kCanary:
-        return goldfish::update_check::UpdateChannel::kCanary;
-    case UpdateChannel::kStable:
-    case UpdateChannel::kUnknown:
-        break;
-    }
-    return goldfish::update_check::UpdateChannel::kStable;
-}
 
 // clang-format off
 
@@ -699,29 +673,7 @@ MainResult RunMain(int argc, char** argv) {
     PopulateAvdAndGpuCrashAnnotations(crash_annotations, **avd, prelaunch_session.gpu_selection);
     crash_annotations.AttachToCrashReporter();
 
-    // Runs a one-shot update check on a background thread (throttled via
-    // emu-update-last-check.ini). If still in flight when RunMain() exits, the
-    // scoped handle cancels and joins its thread.
-    // ModAVD does not refresh remote feature flags.
-    ::goldfish::update_check::ScopedUpdateCheck update_check;
-    if (android_build_out.empty()) {
-        update_check = ::goldfish::update_check::StartAsyncUpdateCheck({
-            .user_directory = user_paths->user_directory,
-            .base_url = std::string(kUpdateRepositoryUrl),
-            .package_prefix = std::string(kEmulatorPreviewPackagePrefix),
-            .package_display_name = std::string(kEmulatorPreviewDisplayName),
-            .emulator_version = std::string(::goldfish::version::GetEmulatorVersion()),
-            .build_id = std::string(::goldfish::version::GetEmulatorBuildId()),
-            .platform = std::string(::goldfish::version::GetEmulatorPlatform()),
-            .target_cpu = std::string(::goldfish::version::GetEmulatorTargetCpu()),
-            .core_version = QEMU_FULL_VERSION,
-            .user_id = metrics_writer_config.user_id,
-            .channel = ResolveUpdateCheckChannel(::goldfish::metrics::studio::GetUpdateChannel()),
-            .interval = kUpdateCheckInterval,
-            .http_timeout = kUpdateCheckHttpTimeout,
-        });
-    }
-
+    // ModAVD does not query the SDK update service or refresh remote feature flags.
     LOG(INFO) << "Launching AVD: " << (*avd)->Details(opts.verbose);
     auto exit_status = RunLauncher({
         .event_loop = *event_loop,
