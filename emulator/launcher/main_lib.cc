@@ -53,7 +53,6 @@
 #include "android/goldfish/input_paths.h"
 #include "android/main_help.h"
 #include "android/status/status_macros.h"
-#include "feature_pattern_downloader.h"
 #include "goldfish/async/libuv_event_loop.h"
 #include "goldfish/async/libuv_process_launcher.h"
 #include "goldfish/async/libuv_signal_handlers.h"
@@ -700,11 +699,11 @@ MainResult RunMain(int argc, char** argv) {
     PopulateAvdAndGpuCrashAnnotations(crash_annotations, **avd, prelaunch_session.gpu_selection);
     crash_annotations.AttachToCrashReporter();
 
-    // Runs a one-shot update check and server feature pattern refresh on background
-    // threads (throttled via emu-update-last-check.ini and emu-last-feature-flags.protobuf).
-    // If still in flight when RunMain() exits, the scoped handles cancel and join their threads.
+    // Runs a one-shot update check on a background thread (throttled via
+    // emu-update-last-check.ini). If still in flight when RunMain() exits, the
+    // scoped handle cancels and joins its thread.
+    // ModAVD does not refresh remote feature flags.
     ::goldfish::update_check::ScopedUpdateCheck update_check;
-    std::jthread feature_pattern_download;
     if (android_build_out.empty()) {
         update_check = ::goldfish::update_check::StartAsyncUpdateCheck({
             .user_directory = user_paths->user_directory,
@@ -721,13 +720,6 @@ MainResult RunMain(int argc, char** argv) {
             .interval = kUpdateCheckInterval,
             .http_timeout = kUpdateCheckHttpTimeout,
         });
-        if (::goldfish::update_check::SdkPackage::Parse(::goldfish::version::GetEmulatorVersion(),
-                                                        ::goldfish::version::GetEmulatorBuildId())
-                    .has_value()) {
-            feature_pattern_download = StartAsyncFeaturePatternDownload({
-                .cached_patterns_path = user_paths->user_directory / kCachedFeaturePatternsFileName,
-            });
-        }
     }
 
     LOG(INFO) << "Launching AVD: " << (*avd)->Details(opts.verbose);
