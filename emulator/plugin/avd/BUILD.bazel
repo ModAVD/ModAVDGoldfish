@@ -86,6 +86,7 @@ cc_library(
         "//emulator/plugin/battery:battery_model",
         "//emulator/plugin/display",
         "//emulator/plugin/display:abstract_multi_display",
+        "//emulator/plugin/display:video_share",
         "//emulator/plugin/grpc/input:input_dispatcher",
         "//emulator/plugin/grpc/input:multi_display_touch_devices",
         "//emulator/plugin/grpc/keyboard:key_code_resolver",

@@ -49,6 +49,7 @@
 #include "goldfish/devices/vehicle/vehicle_device.h"
 #include "goldfish/devices/xr/xr_device.h"
 #include "goldfish/display/abstract_multi_display.h"
+#include "goldfish/display/video_share.h"
 #include "goldfish/legacy/adb_qemud_pipe_plug.h"
 #include "goldfish/legacy/adb_qemud_service.h"
 #include "goldfish/legacy/logcat_pipe_plug.h"
@@ -399,6 +400,7 @@ void AvdExtendedUniverse::ShutdownNotifierDeleter::operator()(Notifier* notifier
 AvdExtendedUniverse::~AvdExtendedUniverse() {
     SetExitCrashAnnotations();
 
+    video_share.reset();
     metrics_ping_timer.reset();
     perf_stat_reporter_task.reset();
 
@@ -550,6 +552,22 @@ void AvdExtendedUniverse::OnUniverseBuildComplete() {
     // `avdend` is realized after the display devices, so console 0 exists.
     InstallKeyboard();
     CreateConfiguredSecondaryDisplays();
+
+    // -share-vid: publish display 0 into the classic videmulator<port>
+    // region. Off unless the launcher forwarded the switch.
+    if (android::base::System::Get()->EnvGet("ANDROID_EMU_SHARE_VID") == "1") {
+        const int console_port = Props().serial_number;
+        auto share_result = display::VideoShareWriter::Create(
+                GetMultiDisplay(), console_port, {.fps = 30, .display_id = 0});
+        if (!share_result.ok()) {
+            LOG(WARNING) << "Failed to start video sharing as "
+                         << display::VideoShareName(console_port) << ": "
+                         << share_result.status();
+        } else {
+            video_share = *std::move(share_result);
+            LOG(INFO) << "Sharing display 0 as " << display::VideoShareName(console_port);
+        }
+    }
 
     android::crashreport::CrashReporter::Get().SetAnnotation(
             android::crashreport::kAnnotationSessionPhase, "RUNNING_GENERAL");

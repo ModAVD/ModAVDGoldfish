@@ -73,6 +73,28 @@ cc_test(
 )
 
 cc_library(
+    name = "share_vid_device",
+    srcs = ["share_vid_device.cc"],
+    hdrs = ["share_vid_device.h"],
+    deps = [
+        ":device",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/status",
+    ],
+)
+
+cc_test(
+    name = "share_vid_device_test",
+    srcs = ["share_vid_device_test.cc"],
+    deps = [
+        ":fake_emulator",
+        ":share_vid_device",
+        "//emulator/libs/status_macros:status_matcher_macros",
+        "//emulator/libs/test:googletest_main",
+    ],
+)
+
+cc_library(
     name = "plugin_init",
     srcs = ["plugin_init.cc"],
     hdrs = ["plugin_init.h"],
@@ -774,6 +796,7 @@ cc_library(
         ":network_device",
         ":parameter_list",
         ":plugin_init",
+        ":share_vid_device",
         ":snapshot_device",
         ":wifi_device",
         "//emulator/launcher:avd",

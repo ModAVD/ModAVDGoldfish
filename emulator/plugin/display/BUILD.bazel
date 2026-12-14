@@ -290,6 +290,43 @@ cc_binary_with_manifest(
 )
 
 cc_library(
+    name = "video_share",
+    srcs = ["video_share.cc"],
+    hdrs = ["include/goldfish/display/video_share.h"],
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":abstract_multi_display",
+        ":base",
+        "//emulator/libs/async:async_api",
+        "//emulator/libs/async:libuv_event_loop",
+        "//emulator/libs/async:threaded_event_loop",
+        "//emulator/libs/display_pipeline:core",
+        "//emulator/libs/shared_memory:named_shared_memory",
+        "@abseil-cpp//absl/functional:function_ref",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
+        "@abseil-cpp//absl/types:span",
+    ],
+)
+
+cc_test(
+    name = "video_share_test",
+    size = "small",
+    srcs = ["video_share_test.cc"],
+    deps = [
+        ":video_share",
+        "//emulator/libs/shared_memory:named_shared_memory",
+        "//emulator/libs/test:googletest_main",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/time",
+    ],
+)
+
+cc_library(
     name = "test-display",
     testonly = True,
     srcs = [

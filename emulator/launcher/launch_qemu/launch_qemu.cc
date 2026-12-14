@@ -54,6 +54,7 @@
 #include "network_device.h"
 #include "parameter_list.h"
 #include "plugin_init.h"
+#include "share_vid_device.h"
 #include "snapshot_device.h"
 #include "wifi_device.h"
 
@@ -116,6 +117,7 @@ absl::Status LaunchQemu::addDevices() {
     const bool factory_boot = IsUserdataNew(a);
 
     addDevice<EnvPassthroughDevice>();
+    addDevice<ShareVidDevice>(o.share_vid != 0);
     addDevice<PluginInit>();
 
     addDevice<ParameterList>(std::initializer_list<std::string>{

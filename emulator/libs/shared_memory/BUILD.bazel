@@ -35,6 +35,33 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "named_shared_memory",
+    srcs = select({
+        "@platforms//os:windows": ["named_shared_memory_win32.cc"],
+        "//conditions:default": ["named_shared_memory_posix.cc"],
+    }),
+    hdrs = [
+        "include/goldfish/memory/named_shared_memory.h",
+    ],
+    includes = ["include"],
+    linkopts = select({
+        # shm_open lives in librt on older glibc.
+        "@platforms//os:linux": ["-lrt"],
+        "//conditions:default": [],
+    }),
+    visibility = [
+        "//visibility:public",
+    ],
+    deps = select({
+        "@platforms//os:windows": ["//emulator/libs/windows:win32_utils"],
+        "//conditions:default": [],
+    }) + [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
 cc_binary_with_manifest(
     name = "shared_memory_test_helper",
     testonly = True,

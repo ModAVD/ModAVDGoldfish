@@ -50,6 +50,10 @@ typedef struct Notifier Notifier;
 typedef struct VMChangeStateEntry VMChangeStateEntry;
 }
 
+namespace goldfish::display {
+class VideoShareWriter;
+}
+
 namespace goldfish::avd {
 
 struct AvdExtendedUniverse : public AvdUniverse {
@@ -121,6 +125,8 @@ struct AvdExtendedUniverse : public AvdUniverse {
 
     std::unique_ptr<display::IMultiDisplay> multi_display;
     display::IMultiDisplay::ScopedRotationSubscription display_rotation_subscription;
+    // Declared after multi_display so it is torn down before it.
+    std::unique_ptr<display::VideoShareWriter> video_share;
 
     devices::ConnectorRegistry test_tools_connector_registry;
     avd_universe::battery::ObservableBattery::ScopedCallbackHandle battery_subscription;
