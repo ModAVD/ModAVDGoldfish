@@ -182,6 +182,29 @@ bool IsSupportedHeadsetSwitch(uint16_t type, uint16_t code) {
     return type == EV_SW && (code == SW_HEADPHONE_INSERT || code == SW_MICROPHONE_INSERT);
 }
 
+// Multi-touch Protocol B axes that the telnet console may forward verbatim
+// through a v1 AndroidEvent. Keep in sync with the ABS_MT_* aliases and
+// IsMultiTouchAbsCode() in emulator/telnet/legacy_console_bridge.cc.
+bool IsMultiTouchAbsCode(uint16_t type, uint16_t code) {
+    if (type != EV_ABS) {
+        return false;
+    }
+    switch (code) {
+    case ABS_MT_SLOT:
+    case ABS_MT_TOUCH_MAJOR:
+    case ABS_MT_TOUCH_MINOR:
+    case ABS_MT_ORIENTATION:
+    case ABS_MT_POSITION_X:
+    case ABS_MT_POSITION_Y:
+    case ABS_MT_TOOL_TYPE:
+    case ABS_MT_TRACKING_ID:
+    case ABS_MT_PRESSURE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 const AndroidEvent& AndroidEventOf(const ::android::emulation::control::InputEvent& event) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -551,12 +574,12 @@ absl::Status V1InputTranslator::DispatchAndroidEvent(const AndroidEvent& event) 
         return absl::OkStatus();
     }
 
-    if (!IsSupportedHeadsetSwitch(type, code)) {
+    if (!IsSupportedHeadsetSwitch(type, code) && !IsMultiTouchAbsCode(type, code)) {
         // The event's code and value are not logged: a raw key code may be part of a password.
         LOG_FIRST_N(WARNING, 1)
                 << "Dropping deprecated v1 InputEvent.android_event (type=" << event.type()
-                << "): only EV_SW SW_HEADPHONE_INSERT and SW_MICROPHONE_INSERT are supported. "
-                   "Send TouchEvent, MouseEvent, or KeyboardEvent, or use "
+                << "): only EV_SW SW_HEADPHONE_INSERT/SW_MICROPHONE_INSERT and EV_ABS ABS_MT_* "
+                   "events are supported. Send TouchEvent, MouseEvent, or KeyboardEvent, or use "
                    "android.emulation.v2.InputService (or AudioService.UpdateAudioState for the "
                    "wired headset jack). Later unsupported AndroidEvents are dropped without "
                    "logging.";

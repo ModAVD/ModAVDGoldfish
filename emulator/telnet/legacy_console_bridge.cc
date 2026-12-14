@@ -92,7 +92,36 @@ constexpr EventAlias kEventTypes[] = {{"EV_SYN", 0}, {"EV_KEY", 1}, {"EV_REL", 2
 
 constexpr EventAlias kEventKeyCodes[] = {
     {"KEY_ESC", 1},    {"KEY_BACKSPACE", 14}, {"KEY_ENTER", 28}, {"KEY_SPACE", 57},
-    {"KEY_HOME", 102}, {"KEY_POWER", 116},    {"KEY_BACK", 158}};
+    {"KEY_HOME", 102}, {"KEY_POWER", 116},    {"KEY_BACK", 158},
+    // Multi-touch Protocol B axes, so ABS_MT_* events can be written by name.
+    {"ABS_MT_SLOT", 0x2f},        {"ABS_MT_TOUCH_MAJOR", 0x30},
+    {"ABS_MT_TOUCH_MINOR", 0x31}, {"ABS_MT_ORIENTATION", 0x34},
+    {"ABS_MT_POSITION_X", 0x35},  {"ABS_MT_POSITION_Y", 0x36},
+    {"ABS_MT_TOOL_TYPE", 0x37},   {"ABS_MT_TRACKING_ID", 0x39},
+    {"ABS_MT_PRESSURE", 0x3a}};
+
+constexpr int kEventTypeSyn = 0;
+constexpr int kEventTypeKey = 1;
+constexpr int kEventTypeAbs = 3;
+
+// Keep in sync with IsMultiTouchAbsCode() in
+// emulator/plugin/grpc/input/v1_input_translator.cc.
+constexpr bool IsMultiTouchAbsCode(int code) {
+    switch (code) {
+    case 0x2f:  // ABS_MT_SLOT
+    case 0x30:  // ABS_MT_TOUCH_MAJOR
+    case 0x31:  // ABS_MT_TOUCH_MINOR
+    case 0x34:  // ABS_MT_ORIENTATION
+    case 0x35:  // ABS_MT_POSITION_X
+    case 0x36:  // ABS_MT_POSITION_Y
+    case 0x37:  // ABS_MT_TOOL_TYPE
+    case 0x39:  // ABS_MT_TRACKING_ID
+    case 0x3a:  // ABS_MT_PRESSURE
+        return true;
+    default:
+        return false;
+    }
+}
 
 template <size_t count>
 bool ParseEventIntOrAlias(std::string_view input, const EventAlias (&aliases)[count], int* out) {
@@ -453,9 +482,24 @@ LegacyConsoleBridge::LegacyConsoleBridge(int port, std::filesystem::path token_p
     event.On("send" /* do_event_send */, "send a series of events to the kernel",
              [](ConsoleContext& ctx, goldfish::parsing::EventSequence seq) -> absl::Status {
                  ASSIGN_OR_RETURN(auto stub, ctx.EmulatorControllerStub());
+
+                 // Raw EV_ABS/EV_SYN events go over one v1 input stream so the
+                 // emulator receives them in order and unchanged. The stream is
+                 // opened lazily: a command with only EV_KEY events never opens it.
+                 std::unique_ptr<grpc::ClientContext> input_context;
+                 google::protobuf::Empty input_response;
+                 std::unique_ptr<grpc::ClientWriterInterface<
+                         android::emulation::control::InputEvent>>
+                         input_stream;
+
+                 absl::Status status = absl::OkStatus();
                  for (const auto& ev : seq.events) {
-                     if (ev.type == 1 /* EV_KEY */) {
-                         ASSIGN_OR_RETURN(auto context, ctx.NewContext());
+                     if (ev.type == parsing::kEventTypeKey) {
+                         auto context = ctx.NewContext();
+                         if (!context.ok()) {
+                             status = context.status();
+                             break;
+                         }
                          android::emulation::control::KeyboardEvent request;
                          request.set_keycode(ev.code);
                          request.set_codetype(android::emulation::control::KeyboardEvent::Evdev);
@@ -464,11 +508,68 @@ LegacyConsoleBridge::LegacyConsoleBridge(int port, std::filesystem::path token_p
                                          ? android::emulation::control::KeyboardEvent::keyup
                                          : android::emulation::control::KeyboardEvent::keydown);
                          google::protobuf::Empty response;
-                         RETURN_IF_ERROR(GrpcStatusToAbslStatus(
-                                 stub->sendKey(context.get(), request, &response)));
+                         status = GrpcStatusToAbslStatus(
+                                 stub->sendKey(context->get(), request, &response));
+                         if (!status.ok()) {
+                             break;
+                         }
+                         continue;
+                     }
+
+                     if (ev.type != parsing::kEventTypeAbs && ev.type != parsing::kEventTypeSyn) {
+                         LOG(WARNING)
+                                 << "event send: dropping event type " << ev.type << " code "
+                                 << ev.code << " value " << ev.value
+                                 << "; only EV_KEY, EV_ABS (ABS_MT_*) and EV_SYN are forwarded";
+                         continue;
+                     }
+                     if (ev.type == parsing::kEventTypeAbs && !parsing::IsMultiTouchAbsCode(ev.code)) {
+                         LOG(WARNING) << "event send: dropping EV_ABS code " << ev.code
+                                      << " (not an ABS_MT_* multi-touch code)";
+                         continue;
+                     }
+
+                     if (!input_stream) {
+                         auto context = ctx.NewContext();
+                         if (!context.ok()) {
+                             status = context.status();
+                             break;
+                         }
+                         input_context = *std::move(context);
+                         auto stream = ctx.StreamInputEvent(input_context.get(), &input_response);
+                         if (!stream.ok()) {
+                             status = stream.status();
+                             break;
+                         }
+                         input_stream = *std::move(stream);
+                     }
+
+                     android::emulation::control::InputEvent request;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                     auto* android_event = request.mutable_android_event();
+#pragma clang diagnostic pop
+                     android_event->set_display(0);
+                     android_event->set_type(ev.type);
+                     android_event->set_code(ev.code);
+                     // ABS_MT_TRACKING_ID -1 (lift) is int in the console and
+                     // uint32_t on the evdev side; the conversion keeps all bits.
+                     android_event->set_value(ev.value);
+                     if (!input_stream->Write(request, grpc::WriteOptions())) {
+                         status = absl::UnavailableError(
+                                 "event send: failed to write to the input event stream");
+                         break;
                      }
                  }
-                 return absl::OkStatus();
+
+                 if (input_stream) {
+                     input_stream->WritesDone();
+                     const absl::Status finish = GrpcStatusToAbslStatus(input_stream->Finish());
+                     if (status.ok()) {
+                         status = finish;
+                     }
+                 }
+                 return status;
              });
 
     event.On("types" /* do_event_types */, "list all <type> aliases",
@@ -562,14 +663,23 @@ LegacyConsoleBridge::LegacyConsoleBridge(int port, std::filesystem::path token_p
                            "    REL_MISC    ";
                 } else if (type == "EV_ABS" || type == "3") {
                     return "type 'EV_ABS' accepts the following <code> aliases:\\r\\n"
-                           "    ABS_X       \\r\\n"
-                           "    ABS_Y       \\r\\n"
-                           "    ABS_Z       \\r\\n"
-                           "    ABS_RX      \\r\\n"
-                           "    ABS_RY      \\r\\n"
-                           "    ABS_RZ      \\r\\n"
-                           "    ABS_HAT0X   \\r\\n"
-                           "    ABS_HAT0Y   ";
+                           "    ABS_X             \\r\\n"
+                           "    ABS_Y             \\r\\n"
+                           "    ABS_Z             \\r\\n"
+                           "    ABS_RX            \\r\\n"
+                           "    ABS_RY            \\r\\n"
+                           "    ABS_RZ            \\r\\n"
+                           "    ABS_HAT0X         \\r\\n"
+                           "    ABS_HAT0Y         \\r\\n"
+                           "    ABS_MT_SLOT       \\r\\n"
+                           "    ABS_MT_TOUCH_MAJOR\\r\\n"
+                           "    ABS_MT_TOUCH_MINOR\\r\\n"
+                           "    ABS_MT_ORIENTATION\\r\\n"
+                           "    ABS_MT_POSITION_X \\r\\n"
+                           "    ABS_MT_POSITION_Y \\r\\n"
+                           "    ABS_MT_TOOL_TYPE  \\r\\n"
+                           "    ABS_MT_TRACKING_ID\\r\\n"
+                           "    ABS_MT_PRESSURE   ";
                 } else if (type == "EV_FF" || type == "EV_PWR" || type == "EV_FF_STATUS") {
                     return "no code aliases defined for this type";
                 }

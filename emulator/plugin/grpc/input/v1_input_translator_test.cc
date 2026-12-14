@@ -951,7 +951,8 @@ TEST_F(V1InputTranslatorTest, TranslateInputEventDropsWheelAndUnknownEvents) {
     EXPECT_THAT(translator_.TranslateInputEvent(empty_env), IsEmpty());
 }
 
-TEST_F(V1InputTranslatorTest, DispatchAndroidEventForwardsHeadsetSwitchesAndDropsOtherEvents) {
+TEST_F(V1InputTranslatorTest,
+       DispatchAndroidEventForwardsMultiTouchAndHeadsetSwitchesAndDropsOtherEvents) {
     auto make_android = [](int32_t display, int32_t type, int32_t code, int32_t value) {
         AndroidEvent ev;
         ev.set_display(display);
@@ -961,18 +962,44 @@ TEST_F(V1InputTranslatorTest, DispatchAndroidEventForwardsHeadsetSwitchesAndDrop
         return ev;
     };
 
-    // Non-headset events (MT slot state, keys, relative axes, lid switch) are dropped.
-    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_SLOT, 1)), IsOk());
-    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_TRACKING_ID, 42)),
-                IsOk());
-    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_POSITION_X, 100)),
-                IsOk());
+    // Keys, relative axes and the lid switch are still dropped.
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_KEY, BTN_TOUCH, 1)), IsOk());
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_KEY, KEY_POWER, 1)), IsOk());
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_REL, REL_X, 5)), IsOk());
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_SW, SW_LID, 1)), IsOk());
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_SYN, SYN_REPORT, 0)), IsOk());
     EXPECT_THAT(Display(0)->evdev_reports, IsEmpty());
+
+    // ABS_MT_* events are buffered and forwarded unchanged, in order, on SYN_REPORT.
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_SLOT, 1)), IsOk());
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_TRACKING_ID, 42)),
+                IsOk());
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_POSITION_X, 100)),
+                IsOk());
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_POSITION_Y, 200)),
+                IsOk());
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_PRESSURE, 300)),
+                IsOk());
+    EXPECT_THAT(Display(0)->evdev_reports, IsEmpty());
+
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_SYN, SYN_REPORT, 0)), IsOk());
+    EXPECT_THAT(Display(0)->evdev_reports,
+                ElementsAre(ElementsAre(FakeEvDevEvent{EV_ABS, ABS_MT_SLOT, 1},
+                                        FakeEvDevEvent{EV_ABS, ABS_MT_TRACKING_ID, 42},
+                                        FakeEvDevEvent{EV_ABS, ABS_MT_POSITION_X, 100},
+                                        FakeEvDevEvent{EV_ABS, ABS_MT_POSITION_Y, 200},
+                                        FakeEvDevEvent{EV_ABS, ABS_MT_PRESSURE, 300},
+                                        FakeEvDevEvent{EV_SYN, SYN_REPORT, 0})));
+    Display(0)->evdev_reports.clear();
+
+    // ABS_MT_TRACKING_ID -1 (lift) is kept bit-for-bit as 0xffffffff in the guest.
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_ABS, ABS_MT_TRACKING_ID, -1)),
+                IsOk());
+    EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_SYN, SYN_REPORT, 0)), IsOk());
+    EXPECT_THAT(Display(0)->evdev_reports,
+                ElementsAre(ElementsAre(FakeEvDevEvent{EV_ABS, ABS_MT_TRACKING_ID, 0xffffffffU},
+                                        FakeEvDevEvent{EV_SYN, SYN_REPORT, 0})));
+    Display(0)->evdev_reports.clear();
 
     // Headset and microphone EV_SW events are buffered until SYN_REPORT.
     EXPECT_THAT(translator_.DispatchAndroidEvent(make_android(0, EV_SW, SW_HEADPHONE_INSERT, 1)),

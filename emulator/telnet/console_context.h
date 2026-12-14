@@ -70,6 +70,16 @@ struct ConsoleContext : public LineCommandHandler::Context {
         return client->Stub<android::emulation::control::EmulatorController>();
     }
 
+    /**
+     * @brief Opens the v1 input event stream used to deliver raw evdev events.
+     */
+    virtual absl::StatusOr<std::unique_ptr<
+            grpc::ClientWriterInterface<android::emulation::control::InputEvent>>>
+    StreamInputEvent(grpc::ClientContext* context, google::protobuf::Empty* response) {
+        ASSIGN_OR_RETURN(auto stub, EmulatorControllerStub());
+        return stub->streamInputEvent(context, response);
+    }
+
     virtual absl::StatusOr<std::unique_ptr<
             android::emulation::control::incubating::ScreenRecording::StubInterface>>
     ScreenRecordingStub() {

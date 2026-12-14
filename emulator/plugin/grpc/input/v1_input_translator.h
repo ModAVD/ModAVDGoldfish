@@ -108,11 +108,13 @@ class V1InputTranslator {
     std::vector<::android::emulation::v2::InputEvent> TranslateKeyboard(
             const ::android::emulation::control::KeyboardEvent& event) const;
 
-    // Buffers deprecated v1 AndroidEvent wired-headset switch tuples
-    // (EV_SW SW_HEADPHONE_INSERT and SW_MICROPHONE_INSERT) per display and
-    // flushes them to IDisplay::SendEvDevReport upon receiving EV_SYN/SYN_REPORT.
-    // All other AndroidEvent types and codes are dropped so raw evdev cannot
-    // bypass InputDispatcher's multi-touch slot and held-key tracking.
+    // Buffers deprecated v1 AndroidEvent multi-touch tuples (EV_ABS ABS_MT_*)
+    // and wired-headset switch tuples (EV_SW SW_HEADPHONE_INSERT and
+    // SW_MICROPHONE_INSERT) per display and flushes them to
+    // IDisplay::SendEvDevReport upon receiving EV_SYN/SYN_REPORT. All other
+    // AndroidEvent types and codes are dropped so raw evdev cannot bypass
+    // InputDispatcher's held-key tracking, and raw multi-touch is limited to
+    // the explicit ABS_MT_* axes used by the telnet console.
     absl::Status DispatchAndroidEvent(const ::android::emulation::control::AndroidEvent& event);
 
     // Translates a polymorphic v1 InputEvent envelope. If the envelope carries

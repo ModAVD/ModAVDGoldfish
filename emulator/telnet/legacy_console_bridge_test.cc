@@ -17,11 +17,15 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
+
+#include <grpcpp/support/sync_stream.h>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -49,6 +53,29 @@ namespace {
 using ::goldfish::metrics::testing::FakeMetricsWriter;
 using testing::_;
 
+// Records the InputEvent messages written to the v1 input stream that carries
+// raw evdev events to the touch device.
+class RecordingInputWriter final
+        : public grpc::ClientWriterInterface<android::emulation::control::InputEvent> {
+  public:
+    explicit RecordingInputWriter(
+            std::vector<android::emulation::control::InputEvent>* events)
+            : events_(events) {}
+
+    bool Write(const android::emulation::control::InputEvent& msg,
+               grpc::WriteOptions /*options*/) override {
+        events_->push_back(msg);
+        return true;
+    }
+
+    bool WritesDone() override { return true; }
+
+    grpc::Status Finish() override { return grpc::Status::OK; }
+
+  private:
+    std::vector<android::emulation::control::InputEvent>* events_;
+};
+
 struct MockConsoleContext : public LegacyConsoleBridge::ConsoleContext {
     using ConsoleContext::ConsoleContext;
 
@@ -58,6 +85,14 @@ struct MockConsoleContext : public LegacyConsoleBridge::ConsoleContext {
             return std::move(mock_stub);
         }
         return ConsoleContext::EmulatorControllerStub();
+    }
+
+    absl::StatusOr<std::unique_ptr<
+            grpc::ClientWriterInterface<android::emulation::control::InputEvent>>>
+    StreamInputEvent(grpc::ClientContext* /*context*/,
+                     google::protobuf::Empty* /*response*/) override {
+        ++input_stream_count;
+        return std::make_unique<RecordingInputWriter>(&streamed_input_events);
     }
 
     absl::StatusOr<std::unique_ptr<android::emulation::control::SnapshotService::StubInterface>>
@@ -99,6 +134,8 @@ struct MockConsoleContext : public LegacyConsoleBridge::ConsoleContext {
     std::unique_ptr<android::emulation::control::SnapshotService::StubInterface> mock_snapshot_stub;
     std::optional<absl::StatusOr<LegacyConsoleBridge::DiscoveredEmulator>> mock_discovery;
     std::optional<absl::StatusOr<std::vector<std::filesystem::path>>> mock_discovered_emulators;
+    std::vector<android::emulation::control::InputEvent> streamed_input_events;
+    int input_stream_count = 0;
     int new_context_count = 0;
     bool crash_triggered = false;
 };
@@ -1920,6 +1957,96 @@ TEST_F(LegacyConsoleBridgeTest, EventSendCallsSendKey) {
 
     ASSERT_TRUE(result.ok()) << result.status().message();
     EXPECT_EQ(*result, "");
+}
+
+TEST_F(LegacyConsoleBridgeTest, EventSendForwardsMultiTouchEventsInOrder) {
+    auto ctx = CreateContext();
+    ctx->authenticated = true;
+    ctx->mock_stub = std::make_unique<android::emulation::control::MockEmulatorControllerStub>();
+
+    auto result =
+            (*bridge_)("event send 3:47:0 3:57:7 3:53:8000 3:54:20000 3:58:200 0:0:0", *ctx);
+
+    ASSERT_TRUE(result.ok()) << result.status().message();
+    ASSERT_EQ(ctx->input_stream_count, 1);
+    ASSERT_EQ(ctx->streamed_input_events.size(), 6U);
+
+    struct ExpectedEvent {
+        int type;
+        int code;
+        int value;
+    };
+    const ExpectedEvent expected[] = {{3, 47, 0},     {3, 57, 7},    {3, 53, 8000},
+                                      {3, 54, 20000}, {3, 58, 200}, {0, 0, 0}};
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    size_t i = 0;
+    for (const ExpectedEvent& want : expected) {
+        const auto& event = ctx->streamed_input_events[i].android_event();
+        EXPECT_EQ(event.display(), 0) << "event " << i;
+        EXPECT_EQ(event.type(), want.type) << "event " << i;
+        EXPECT_EQ(event.code(), want.code) << "event " << i;
+        EXPECT_EQ(event.value(), want.value) << "event " << i;
+        ++i;
+    }
+#pragma clang diagnostic pop
+}
+
+TEST_F(LegacyConsoleBridgeTest, EventSendKeepsTrackingIdMinusOneAsLift) {
+    auto ctx = CreateContext();
+    ctx->authenticated = true;
+    ctx->mock_stub = std::make_unique<android::emulation::control::MockEmulatorControllerStub>();
+
+    auto result = (*bridge_)("event send 3:57:-1 0:0:0", *ctx);
+
+    ASSERT_TRUE(result.ok()) << result.status().message();
+    ASSERT_EQ(ctx->streamed_input_events.size(), 2U);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    const auto& tracking = ctx->streamed_input_events[0].android_event();
+    EXPECT_EQ(tracking.type(), 3);
+    EXPECT_EQ(tracking.code(), 57);
+    EXPECT_EQ(static_cast<int32_t>(tracking.value()), -1);
+
+    const auto& syn = ctx->streamed_input_events[1].android_event();
+    EXPECT_EQ(syn.type(), 0);
+    EXPECT_EQ(syn.code(), 0);
+    EXPECT_EQ(syn.value(), 0);
+#pragma clang diagnostic pop
+}
+
+TEST_F(LegacyConsoleBridgeTest, EventSendRoutesMixedKeyAndTouchEvents) {
+    auto ctx = CreateContext();
+    ctx->authenticated = true;
+
+    auto mock_stub = std::make_unique<android::emulation::control::MockEmulatorControllerStub>();
+    std::vector<android::emulation::control::KeyboardEvent> keys;
+    EXPECT_CALL(*mock_stub, sendKey(_, _, _))
+            .WillRepeatedly([&keys](grpc::ClientContext* /*context*/,
+                                   const android::emulation::control::KeyboardEvent& request,
+                                   google::protobuf::Empty* /*response*/) {
+                keys.push_back(request);
+                return grpc::Status::OK;
+            });
+    ctx->mock_stub = std::move(mock_stub);
+
+    auto result =
+            (*bridge_)("event send EV_KEY:KEY_BACK:1 3:57:7 0:0:0 EV_KEY:KEY_BACK:0", *ctx);
+
+    ASSERT_TRUE(result.ok()) << result.status().message();
+    ASSERT_EQ(keys.size(), 2U);
+    EXPECT_EQ(keys[0].keycode(), 158);
+    EXPECT_EQ(keys[0].eventtype(), android::emulation::control::KeyboardEvent::keydown);
+    EXPECT_EQ(keys[1].keycode(), 158);
+    EXPECT_EQ(keys[1].eventtype(), android::emulation::control::KeyboardEvent::keyup);
+    ASSERT_EQ(ctx->streamed_input_events.size(), 2U);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    EXPECT_EQ(ctx->streamed_input_events[0].android_event().type(), 3);
+    EXPECT_EQ(ctx->streamed_input_events[0].android_event().code(), 57);
+    EXPECT_EQ(ctx->streamed_input_events[0].android_event().value(), 7);
+    EXPECT_EQ(ctx->streamed_input_events[1].android_event().type(), 0);
+#pragma clang diagnostic pop
 }
 
 TEST_F(LegacyConsoleBridgeTest, PhoneNumberAcceptsValidNumber) {
