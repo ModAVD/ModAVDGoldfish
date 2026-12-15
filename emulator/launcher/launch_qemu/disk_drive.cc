@@ -104,6 +104,9 @@ std::vector<std::string> Qcow2Drive::getQemuParameters(const EmulatorConfig& emu
     // Launcher device options take precedence over -global. Keep the userdata
     // device and its qcow2 backend consistent, including guest flush requests.
     const bool write_through = id() == "userdata" && cpu_device_.accelerator() == "whpx";
+    // Forward guest discards (TRIM) on the data partition to the qcow2 file so
+    // freed clusters are released and compaction can shrink the host file.
+    const bool pass_discard = id() == "userdata";
     return {"-device",
             absl::StrCat(getDeviceParam(emulator.avd(), id(), addr()),
                          write_through ? ",write-cache=off,config-wce=off" : ",write-cache=on",
@@ -112,7 +115,7 @@ std::vector<std::string> Qcow2Drive::getQemuParameters(const EmulatorConfig& emu
             absl::StrCat("driver=qcow2,node-name=", id(), ",file.driver=file,file.filename=",
                          EscapeQemuOptionValue(qcow2_image_.string()),
                          ",overlap-check=none,cache.direct=off,cache.no-flush=",
-                         write_through ? "off" : "on")};
+                         write_through ? "off" : "on", pass_discard ? ",discard=unmap" : "")};
 }
 
 absl::Status Qcow2Drive::MakeQcow2(const bool wipe) const {

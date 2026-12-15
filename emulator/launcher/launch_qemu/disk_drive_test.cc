@@ -223,7 +223,8 @@ TEST(WritableImgDrive, Basic_x86) {
                     "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  qcow2Image.string(),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(WritableImgDrive, Basic_arm) {
@@ -246,6 +247,31 @@ TEST(WritableImgDrive, Basic_arm) {
             testing::ElementsAre(
                     "-device", "virtio-blk-device,drive=userdata,write-cache=on", "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
+                                 qcow2Image.string(),
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
+}
+
+TEST(WritableImgDrive, DoesNotPassDiscardForNonUserdataDrive) {
+    base::TestSystem sys("");
+    auto launcher_path = sys.GetTempRoot()->Path();
+    auto cacheImage = launcher_path / "cache.img";
+    auto qcow2Image = launcher_path / "cache.img.qcow2";
+    std::ofstream(cacheImage).close();
+    ASSERT_OK(::goldfish::fsimage::CreateQcow2Overlay(qcow2Image, cacheImage));
+
+    FakeEmulator emu;
+    EXPECT_CALL(emu.mock_avd(), Arch()).WillRepeatedly(testing::Return(Avd::CpuArchitecture::kX86));
+
+    auto cpu_device =
+            CreateTestCpuDevice(CpuAccelerator::CPU_ACCELERATOR_HVF, Avd::CpuArchitecture::kX86);
+    WritableImgDrive dev("cache", "04.0", cacheImage, qcow2Image, *cpu_device);
+    EXPECT_OK(dev.initialize(emu.config()));
+    EXPECT_THAT(
+            dev.getQemuParameters(emu.config()),
+            testing::ElementsAre(
+                    "-device", "virtio-blk-pci,addr=04.0,drive=cache,write-cache=on", "-blockdev",
+                    absl::StrCat("driver=qcow2,node-name=cache,file.driver=file,file.filename=",
                                  qcow2Image.string(),
                                  ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
 }
@@ -327,7 +353,8 @@ TEST(WritableImgDrive, EscapesCommasInQcow2ImagePath) {
                     "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  Device::EscapeQemuOptionValue(qcow2Image.string()),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(BlankWritableDrive, Basic_x86) {
@@ -352,7 +379,8 @@ TEST(BlankWritableDrive, Basic_x86) {
                     "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  qcow2Image.string(),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(BlankWritableDrive, Basic_arm) {
@@ -376,7 +404,8 @@ TEST(BlankWritableDrive, Basic_arm) {
                     "-device", "virtio-blk-device,drive=userdata,write-cache=on", "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  qcow2Image.string(),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(BlankWritableDrive, UsesExistingValidQcow2WhenBackingImageMissing) {
@@ -456,7 +485,8 @@ TEST(WritableDirectoryDrive, Basic_x86) {
                     "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  qcow2Image.string(),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(WritableDirectoryDrive, Basic_arm) {
@@ -481,7 +511,8 @@ TEST(WritableDirectoryDrive, Basic_arm) {
                     "-device", "virtio-blk-device,drive=userdata,write-cache=on", "-blockdev",
                     absl::StrCat("driver=qcow2,node-name=userdata,file.driver=file,file.filename=",
                                  qcow2Image.string(),
-                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on")));
+                                 ",overlap-check=none,cache.direct=off,cache.no-flush=on"
+                                 ",discard=unmap")));
 }
 
 TEST(WritableDirectoryDrive, UsesExistingValidQcow2WhenBackingImageMissing) {
@@ -608,7 +639,7 @@ TEST(DiskDriveIothreadTest, AttachesDiskIothreadOnlyWhenAcceleratorIsKvm) {
                 testing::ElementsAre(
                         "-device",
                         "virtio-blk-pci,addr=05.0,drive=userdata,write-cache=off,config-wce=off",
-                        "-blockdev", testing::EndsWith(",cache.no-flush=off")));
+                        "-blockdev", testing::EndsWith(",cache.no-flush=off,discard=unmap")));
 
     WritableImgDrive other_whpx("cache", "06.0", user_data, qcow2_image, whpx_cpu);
     EXPECT_THAT(other_whpx.getQemuParameters(emu.config()),
