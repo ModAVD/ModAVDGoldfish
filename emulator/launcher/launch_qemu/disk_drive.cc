@@ -101,8 +101,9 @@ std::vector<std::string> RoDrive::getQemuParameters(const EmulatorConfig& emulat
 }
 
 std::vector<std::string> Qcow2Drive::getQemuParameters(const EmulatorConfig& emulator) const {
-    // Launcher device options take precedence over -global. Keep the userdata
-    // device and its qcow2 backend consistent, including guest flush requests.
+    // Keep FUA emulation on WHPX userdata: QEMU 11 drops FUA on a no-flush
+    // node. Write dirty qcow2 mappings to the OS before completing the write,
+    // but skip the file's disk flush. A host crash can still lose those writes.
     const bool write_through = id() == "userdata" && cpu_device_.accelerator() == "whpx";
     // Forward guest discards (TRIM) on the data partition to the qcow2 file so
     // freed clusters are released and compaction can shrink the host file.
@@ -114,8 +115,10 @@ std::vector<std::string> Qcow2Drive::getQemuParameters(const EmulatorConfig& emu
             "-blockdev",
             absl::StrCat("driver=qcow2,node-name=", id(), ",file.driver=file,file.filename=",
                          EscapeQemuOptionValue(qcow2_image_.string()),
-                         ",overlap-check=none,cache.direct=off,cache.no-flush=",
-                         write_through ? "off" : "on", pass_discard ? ",discard=unmap" : "")};
+                         ",overlap-check=none,cache.direct=off",
+                         write_through ? ",cache.no-flush=off,file.cache.no-flush=on"
+                                       : ",cache.no-flush=on",
+                         pass_discard ? ",discard=unmap" : "")};
 }
 
 absl::Status Qcow2Drive::MakeQcow2(const bool wipe) const {
