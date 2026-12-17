@@ -395,7 +395,8 @@ void inode_allocate_indirect(struct ext4_inode* inode, unsigned long len) {
 void inode_attach_resize(struct ext4_inode* inode, struct block_allocation* alloc) {
     u32 block_len = block_allocation_len(alloc);
     u32 superblocks = block_len / info.bg_desc_reserve_blocks;
-    u32 i, j;
+    u32 r, j;
+    const u64 apb = aux_info.blocks_per_ind;
     u64 blocks;
     u64 size;
 
@@ -414,11 +415,11 @@ void inode_attach_resize(struct ext4_inode* inode, struct block_allocation* allo
     sparse_file_add_data(ext4_sparse_file, ind_block_data,
                          info.block_size * info.bg_desc_reserve_blocks, get_block(alloc, 0));
 
-    for (i = 0; i < info.bg_desc_reserve_blocks; i++) {
-        int r = (i - aux_info.bg_desc_blocks) % info.bg_desc_reserve_blocks;
-        if (r < 0) r += info.bg_desc_reserve_blocks;
-
-        dind_block_data[i] = get_block(alloc, r);
+    /* Online resize looks up reserved GDT blocks after the current descriptors,
+     * wrapping at the end of the pointer block, not at the reservation count. */
+    for (r = 0; r < info.bg_desc_reserve_blocks; r++) {
+        const u32 slot = (aux_info.bg_desc_blocks + r) % aux_info.blocks_per_ind;
+        dind_block_data[slot] = get_block(alloc, r);
 
         for (j = 1; j < superblocks; j++) {
             u32 b = j * info.bg_desc_reserve_blocks + r;
@@ -426,11 +427,10 @@ void inode_attach_resize(struct ext4_inode* inode, struct block_allocation* allo
         }
     }
 
-    u32 last_block = EXT4_NDIR_BLOCKS + aux_info.blocks_per_ind +
-                     aux_info.blocks_per_ind * (info.bg_desc_reserve_blocks - 1) + superblocks - 2;
-
     blocks = ((u64)block_len + 1) * info.block_size / 512;
-    size = (u64)last_block * info.block_size;
+    /* As in e2fsprogs res_gdt.c, size the inode for the full double-indirect
+     * range: online resize adds allocated blocks without updating i_size. */
+    size = (EXT4_NDIR_BLOCKS + apb + apb * apb) * info.block_size;
 
     inode->i_block[EXT4_DIND_BLOCK] = dind_block;
     inode->i_flags = 0;
