@@ -30,6 +30,9 @@
 #include "goldfish/async/testing/test_event_loop.h"
 #include "goldfish/legacy/goldfish_events.h"
 #include "standard-headers/linux/input-event-codes.h"
+extern "C" {
+#include "system/runstate.h"
+}
 
 namespace {
 
@@ -47,6 +50,7 @@ struct DirectEvent {
 std::vector<DirectEvent> g_direct_events;
 // The number of times QEMU's keyboard state was freed.
 int g_frees = 0;
+RunState g_state = RUN_STATE_RUNNING;
 // Raw evdev tuples forwarded to `goldfish_events_send` when `goldfish-events` is active.
 struct GoldfishSentEvent {
     int type = 0;
@@ -70,6 +74,8 @@ QKbdState* FakeKeyboardState() {
 
 // Recording replacements for the QEMU input functions the keyboard libraries link against.
 extern "C" {
+RunState runstate_get() { return g_state; }
+
 QKbdState* qkbd_state_init(QemuConsole* /*con*/) {  // NOLINT(readability-identifier-naming)
     return FakeKeyboardState();
 }
@@ -119,6 +125,7 @@ class QemuKeyboardSinkTest : public ::testing::Test {
         g_direct_events.clear();
         g_goldfish_events.clear();
         g_frees = 0;
+        g_state = RUN_STATE_RUNNING;
         goldfish_events_set_send_handler(nullptr);
         goldfish_events_notify_active_changed(false, 0);
         // Only KEY_A, which is enough to see that WriteKey() translates its code.
@@ -141,6 +148,113 @@ class QemuKeyboardSinkTest : public ::testing::Test {
     std::unique_ptr<TestEventLoop> loop_ = TestEventLoop::Create();
     std::unique_ptr<QemuKeyboardSink> sink_;
 };
+
+TEST_F(QemuKeyboardSinkTest, DeferredEscapeReleaseResumesExactlyOnceAndBeforeNextDown) {
+    g_linux_to_qcode[KEY_ESC] = Q_KEY_CODE_ESC;
+    RunOnLoop([this] {
+        sink_->WriteKey(KEY_ESC, true);
+        g_state = RUN_STATE_PAUSED;
+        sink_->WriteKey(KEY_ESC, false);  // the old code lost this release
+        sink_->WriteKey(KEY_ESC, false);
+        sink_->OnVmResumed();  // stale resume, still paused
+        ASSERT_EQ(g_sent_keys.size(), 1);
+        g_state = RUN_STATE_RUNNING;
+        // A new press can be posted before the resume notification is consumed.
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->OnVmResumed();
+        sink_->WriteKey(KEY_ESC, false);
+        ASSERT_EQ(g_sent_keys.size(), 4);
+        for (size_t idx = 0; idx < 4; ++idx) {
+            EXPECT_EQ(g_sent_keys[idx].code, Q_KEY_CODE_ESC);
+            EXPECT_EQ(g_sent_keys[idx].down, idx % 2 == 0);
+        }
+    });
+}
+
+TEST_F(QemuKeyboardSinkTest, OnTimeEscapeReleaseAndOtherKeysAreNotReplayed) {
+    g_linux_to_qcode[KEY_ESC] = Q_KEY_CODE_ESC;
+    RunOnLoop([this] {
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->WriteKey(KEY_ESC, false);
+        g_state = RUN_STATE_PAUSED;
+        sink_->WriteKey(KEY_ESC, true);  // never delivered, no release due
+        sink_->WriteKey(KEY_ESC, false);
+        sink_->WriteKey(KEY_A, true);
+        sink_->WriteKey(KEY_A, false);
+        g_state = RUN_STATE_RUNNING;
+        sink_->OnVmResumed();
+        ASSERT_EQ(g_sent_keys.size(), 4);
+        EXPECT_EQ(g_sent_keys[0].code, Q_KEY_CODE_ESC);
+        EXPECT_EQ(g_sent_keys[1].code, Q_KEY_CODE_ESC);
+        EXPECT_EQ(g_sent_keys[2].code, Q_KEY_CODE_A);
+        EXPECT_EQ(g_sent_keys[3].code, Q_KEY_CODE_A);
+    });
+}
+
+TEST_F(QemuKeyboardSinkTest, RepeatedEscapePressesNeedOnlyOneFinalRelease) {
+    g_linux_to_qcode[KEY_ESC] = Q_KEY_CODE_ESC;
+    RunOnLoop([this] {
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->WriteKey(KEY_ESC, true);
+        g_state = RUN_STATE_PAUSED;
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->WriteKey(KEY_ESC, false);
+        g_state = RUN_STATE_RUNNING;
+        sink_->OnVmResumed();
+        sink_->WriteKey(KEY_ESC, false);
+        sink_->OnVmResumed();
+    });
+    EXPECT_THAT(g_sent_keys, ElementsAre(QemuKeyEvent{Q_KEY_CODE_ESC, true},
+                                         QemuKeyEvent{Q_KEY_CODE_ESC, true},
+                                         QemuKeyEvent{Q_KEY_CODE_ESC, false}));
+}
+
+TEST_F(QemuKeyboardSinkTest, ResetClearsDeferredEscapeRelease) {
+    g_linux_to_qcode[KEY_ESC] = Q_KEY_CODE_ESC;
+    RunOnLoop([this] {
+        sink_->WriteKey(KEY_ESC, true);
+        g_state = RUN_STATE_PAUSED;
+        sink_->WriteKey(KEY_ESC, false);
+        g_state = RUN_STATE_RUNNING;
+        sink_->Reset();  // Snapshot recovery releases guest keys separately.
+        sink_->OnVmResumed();
+        ASSERT_EQ(g_sent_keys.size(), 1U);
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->WriteKey(KEY_ESC, false);
+    });
+    EXPECT_THAT(g_sent_keys, ElementsAre(QemuKeyEvent{Q_KEY_CODE_ESC, true},
+                                         QemuKeyEvent{Q_KEY_CODE_ESC, true},
+                                         QemuKeyEvent{Q_KEY_CODE_ESC, false}));
+    EXPECT_EQ(std::ranges::count_if(g_direct_events, [](const auto& ev) {
+        return !ev.is_delay && ev.qcode_or_delay == Q_KEY_CODE_ESC && !ev.down;
+    }), 1);
+}
+
+TEST_F(QemuKeyboardSinkTest, LegacyRouteDoesNotReceiveADeferredVirtioRelease) {
+    g_linux_to_qcode[KEY_ESC] = Q_KEY_CODE_ESC;
+    goldfish_events_set_send_handler(+[](int type, int code, int value) {
+        g_goldfish_events.push_back({type, code, value});
+        return 0;
+    });
+    RunOnLoop([this] {
+        sink_->WriteKey(KEY_ESC, true);
+        g_state = RUN_STATE_PAUSED;
+        sink_->WriteKey(KEY_ESC, false);
+        goldfish_events_notify_active_changed(true, 1);
+        g_state = RUN_STATE_RUNNING;
+        sink_->OnVmResumed();
+        EXPECT_THAT(g_sent_keys, ElementsAre(QemuKeyEvent{Q_KEY_CODE_ESC, true},
+                                             QemuKeyEvent{Q_KEY_CODE_ESC, false}));
+        EXPECT_TRUE(g_goldfish_events.empty());
+        sink_->WriteKey(KEY_ESC, true);
+        sink_->WriteKey(KEY_ESC, false);
+        goldfish_events_notify_active_changed(false, 2);
+        sink_->OnVmResumed();
+    });
+    EXPECT_EQ(g_sent_keys.size(), 2U);
+    EXPECT_THAT(g_goldfish_events, ElementsAre(GoldfishSentEvent{EV_KEY, KEY_ESC, 1},
+                                              GoldfishSentEvent{EV_KEY, KEY_ESC, 0}));
+}
 
 TEST_F(QemuKeyboardSinkTest, WriteKeySendsOneKeyEventBeforeReturning) {
     std::vector<QemuKeyEvent> sent_by_press;

@@ -45,7 +45,10 @@ cc_library(
 cc_library(
     name = "qemu_keyboard_sink",
     srcs = ["qemu_keyboard_sink.cc"],
-    hdrs = ["include/android/emulation/control/keyboard/qemu_keyboard_sink.h"],
+    hdrs = [
+        "include/android/emulation/control/keyboard/escape_release_gate.h",
+        "include/android/emulation/control/keyboard/qemu_keyboard_sink.h",
+    ],
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [

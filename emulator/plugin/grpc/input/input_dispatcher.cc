@@ -254,6 +254,12 @@ void InputDispatcher::OnSnapshotLoaded() {
     PostUnlessShutDown([this] { ResetAfterSnapshotLoad(); });
 }
 
+void InputDispatcher::OnVmResumed() {
+    PostUnlessShutDown([this] {
+        if (keyboard_ != nullptr) keyboard_->OnVmResumed();
+    });
+}
+
 void InputDispatcher::OnDisplayAdded(TouchDeviceId device) {
     PostUnlessShutDown([this, device] {
         if (TouchDeviceSink* sink = devices_.Find(device)) {

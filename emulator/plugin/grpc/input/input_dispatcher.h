@@ -138,6 +138,7 @@ class InputDispatcher final : public IInputDispatcher {
      * Applied on the loop. After `Shutdown()`, posts nothing.
      */
     void OnSnapshotLoaded();
+    void OnVmResumed();
 
     /**
      * @brief Cancels any slots left down on `device`'s guest touch device from

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "android/emulation/control/keyboard/escape_release_gate.h"
 #include "emulator/plugin/grpc/input/keyboard_sink.h"
 #include "goldfish/async/event_loop.h"
 
@@ -58,11 +59,13 @@ class QemuKeyboardSink : public ::goldfish::grpc::v2::KeyboardSink {
     void WriteKey(uint32_t evdev_code, bool down) override;
     void TypeText(std::string_view utf8) override;
     void Reset() override;
+    void OnVmResumed() override;
 
   private:
     QemuConsole* const console_;
     ::goldfish::async::EventLoop& qemu_loop_;
     QKbdState* keyboard_state_;
+    EscapeReleaseGate escape_release_;
 };
 
 }  // namespace android::emulation::control::keyboard

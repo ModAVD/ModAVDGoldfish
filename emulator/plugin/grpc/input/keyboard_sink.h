@@ -49,6 +49,9 @@ class KeyboardSink {
      * that, together, they fit the guest's input queue.
      */
     virtual void Reset() = 0;
+
+    /** @brief Flush any deferred guest release on the QEMU loop. */
+    virtual void OnVmResumed() {}
 };
 
 }  // namespace goldfish::grpc::v2

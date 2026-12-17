@@ -27,6 +27,7 @@
 extern "C" {
 #include "qemu/osdep.h"
 #include "standard-headers/linux/input-event-codes.h"
+#include "system/runstate.h"
 #include "ui/input.h"
 #include "ui/kbd-state.h"
 }
@@ -42,6 +43,13 @@ namespace {
 // (48 descriptors) with a 1 ms `kbd_queue` delay.
 constexpr int kKeyReleaseBatchSize = 24;
 
+bool CanDeliverKey() {
+    // Mirror the runstate check in QEMU's ui/input.c (qemu_input_event_send).
+    // Recheck this gate whenever the QEMU baseline changes.
+    const auto state = runstate_get();
+    return state == RUN_STATE_RUNNING || state == RUN_STATE_SUSPENDED;
+}
+
 }  // namespace
 
 QemuKeyboardSink::QemuKeyboardSink(QemuConsole* console, ::goldfish::async::EventLoop& qemu_loop)
@@ -55,6 +63,12 @@ void QemuKeyboardSink::WriteKey(uint32_t evdev_code, bool down) {
     DCHECK(qemu_loop_.IsOnLoopThread());
     if (goldfish_events_is_active()) {
         goldfish_events_send(EV_KEY, static_cast<int>(evdev_code), down ? 1 : 0);
+        return;
+    }
+    if (evdev_code == KEY_ESC) {
+        escape_release_.Write(CanDeliverKey(), down, [this](bool pressed) {
+            QemuKeyEvent{evdev_to_qcode(KEY_ESC), pressed}.send(keyboard_state_);
+        });
         return;
     }
     QemuKeyEvent{evdev_to_qcode(evdev_code), down}.send(keyboard_state_);
@@ -74,8 +88,18 @@ void QemuKeyboardSink::TypeText(std::string_view utf8) {
     EmitUtf8String(utf8, [this](QemuKeyEvent event) { event.send(keyboard_state_); });
 }
 
+void QemuKeyboardSink::OnVmResumed() {
+    DCHECK(qemu_loop_.IsOnLoopThread());
+    // A deferred release belongs to the QKbdState path that got the press,
+    // even if new writes now go to goldfish-events. Never replay it there.
+    escape_release_.Flush(CanDeliverKey(), [this](bool pressed) {
+        QemuKeyEvent{evdev_to_qcode(KEY_ESC), pressed}.send(keyboard_state_);
+    });
+}
+
 void QemuKeyboardSink::Reset() {
     DCHECK(qemu_loop_.IsOnLoopThread());
+    escape_release_.Reset();
     qkbd_state_free(keyboard_state_);
     keyboard_state_ = qkbd_state_init(console_);
 

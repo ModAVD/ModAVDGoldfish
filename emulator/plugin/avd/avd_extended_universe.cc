@@ -186,9 +186,12 @@ AvdExtendedUniverse::AvdExtendedUniverse(Private, std::unique_ptr<AvdProperties>
 template <>
 void AvdExtendedUniverse::OnVmStateChanged(void* opaque, bool running, RunState /*state*/) {
     auto* self = static_cast<AvdExtendedUniverse*>(opaque);
-    if (running && self->snapshot_loaded_) {
-        self->snapshot_loaded_ = false;
-        self->input_dispatcher_->OnSnapshotLoaded();
+    if (running && self->input_dispatcher_) {
+        if (self->snapshot_loaded_) {
+            self->snapshot_loaded_ = false;
+            self->input_dispatcher_->OnSnapshotLoaded();
+        }
+        self->input_dispatcher_->OnVmResumed();
     }
 }
 
