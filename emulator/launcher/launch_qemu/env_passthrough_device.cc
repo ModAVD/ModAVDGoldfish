@@ -51,6 +51,17 @@ constexpr std::string_view kAllowedEnvVars[] = {
     // child-process minidumps with the resolved crash upload consent.
     "AEMU_UPLOAD_CONSENT",
 
+#ifdef _WIN32
+    // ModAVD's launcher selects these per-process Vulkan implicit-layer switches.
+    // Preserve the selected values without inheriting the host environment.
+    "DISABLE_RTSS_LAYER",
+    "DISABLE_VULKAN_OBS_CAPTURE",
+    "HEYBOX_OVERLAY_VK_DISABLE",
+    "DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1",
+    "EOS_OVERLAY_DISABLE_VULKAN_WIN64",
+    "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
+#endif
+
     // Used by PulseAudio / PipeWire client libraries in QEMU's audio backend
     // on Linux to locate the user audio socket and authentication cookie.
     "XDG_RUNTIME_DIR",

@@ -61,4 +61,43 @@ TEST(EnvPassthroughDeviceTest, PassesThroughAllowedVarsAndIgnoresDisallowedVars)
                         Pair("HOME", "/home/user"), Pair("AEMU_UPLOAD_CONSENT", "never")));
 }
 
+TEST(EnvPassthroughDeviceTest, WindowsVulkanOverlaySwitchesKeepTheirValues) {
+    base::TestSystem sys("");
+    sys.EnvSet("DISABLE_RTSS_LAYER", "1");
+    sys.EnvSet("DISABLE_VULKAN_OBS_CAPTURE", "1");
+    sys.EnvSet("HEYBOX_OVERLAY_VK_DISABLE", "0");
+    sys.EnvSet("DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1", "1");
+    sys.EnvSet("EOS_OVERLAY_DISABLE_VULKAN_WIN64", "1");
+    sys.EnvSet("DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1");
+    sys.EnvSet("VK_INSTANCE_LAYERS", "unrelated");
+    FakeEmulator emu;
+    EnvPassthroughDevice dev;
+
+    EXPECT_OK(dev.initialize(emu.config()));
+#ifdef _WIN32
+    EXPECT_THAT(dev.getQemuEnv(emu.config()),
+                UnorderedElementsAre(
+                        Pair("DISABLE_RTSS_LAYER", "1"), Pair("DISABLE_VULKAN_OBS_CAPTURE", "1"),
+                        Pair("HEYBOX_OVERLAY_VK_DISABLE", "0"),
+                        Pair("DISABLE_VK_LAYER_TENCENT_wegame_cross_overlay_1", "1"),
+                        Pair("EOS_OVERLAY_DISABLE_VULKAN_WIN64", "1"),
+                        Pair("DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1")));
+#else
+    EXPECT_THAT(dev.getQemuEnv(emu.config()), IsEmpty());
+#endif
+}
+
+TEST(EnvPassthroughDeviceTest, DoesNotAddEmptyOrUnsetVulkanOverlaySwitches) {
+    base::TestSystem sys("");
+    sys.EnvSet("DISABLE_RTSS_LAYER", "");
+    sys.EnvSet("HEYBOX_OVERLAY_VK_DISABLE", "");
+    sys.EnvSet("VK_INSTANCE_LAYERS", "unrelated");
+    sys.EnvSet("PATH", "/example");
+    FakeEmulator emu;
+    EnvPassthroughDevice dev;
+
+    EXPECT_OK(dev.initialize(emu.config()));
+    EXPECT_THAT(dev.getQemuEnv(emu.config()), UnorderedElementsAre(Pair("PATH", "/example")));
+}
+
 }  // namespace android::goldfish::test
